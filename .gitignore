@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.dav-data/
+.lan-data/
+*.log
+shot*.png
+.DS_Store
+.tmp-*/
+release/
+build/icon.png
+save-*.png
+final-*.png

@@ -1,0 +1,24 @@
+import { chromium } from 'playwright-core';
+const browser = await chromium.launch({ executablePath: 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe', headless: true });
+const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
+const errors = [];
+page.on('pageerror', (e) => errors.push('PAGEERROR: ' + e.message));
+await page.goto('http://127.0.0.1:5180', { waitUntil: 'networkidle' });
+await page.evaluate(() => indexedDB.deleteDatabase('todo-mvp'));
+await page.reload({ waitUntil: 'networkidle' });
+await page.waitForTimeout(1400);
+const out = {};
+const row = await page.locator('.nav-sub', { hasText: '任务' }).first().boundingBox();
+// 按下后立刻滑走（模拟想滚动），不应被拖起
+await page.mouse.move(row.x + 40, row.y + row.height / 2);
+await page.mouse.down();
+await page.mouse.move(row.x + 40, row.y - 30, { steps: 4 });
+await page.waitForTimeout(260);
+out.dragAfterSlideAway = await page.locator('.drag-ghost').count();
+out.pressingAfterSlideAway = await page.locator('.nav-item.pressing').count();
+await page.mouse.up();
+await page.waitForTimeout(300);
+out.viewUnchanged = await page.locator('.nav-item.active .nav-label').innerText();
+out.order = await page.locator('.nav-sub[data-list-id] .nav-label').allInnerTexts();
+await browser.close();
+console.log(JSON.stringify({ out, errors }, null, 2));

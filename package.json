@@ -1,0 +1,87 @@
+{
+  "name": "todo-mvp",
+  "private": true,
+  "version": "0.1.0",
+  "description": "ToDo - 本地优先的个人待办应用，支持坚果云 WebDAV 备份与局域网同步",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --port 4173",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test tests/*.test.ts",
+    "lan": "node server/lanServer.cjs --standalone --port 51789 --dir ./.lan-data",
+    "mockdav": "node server/mockWebdav.cjs --port 51790 --root ./.dav-data",
+    "electron": "electron electron/main.cjs",
+    "electron:dist": "npm run build && electron-builder --win nsis",
+    "android:add": "npx cap add android",
+    "android:sync": "npm run build && npx cap sync android",
+    "android:open": "npx cap open android",
+    "pack:win": "npm run build && scripts\\pack-win.cmd"
+  },
+  "dependencies": {
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "@types/react": "^18.3.12",
+    "@types/react-dom": "^18.3.1",
+    "@vitejs/plugin-react": "^4.3.4",
+    "electron": "^33.4.11",
+    "electron-builder": "^26.18.0",
+    "fake-indexeddb": "^6.2.8",
+    "playwright-core": "^1.65.1",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^5.4.11"
+  },
+  "build": {
+    "appId": "com.todo.personal",
+    "productName": "ToDo",
+    "copyright": "个人使用 · 本地优先",
+    "directories": {
+      "output": "release/build",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "server/**/*",
+      "package.json"
+    ],
+    "asar": true,
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.ico",
+      "artifactName": "${productName}-v${version}-${arch}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ToDo",
+      "deleteAppDataOnUninstall": false
+    },
+    "portable": {
+      "artifactName": "${productName}-v${version}-portable-${arch}.${ext}"
+    }
+  },
+  "main": "electron/main.cjs",
+  "author": "personal"
+}

@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { AVATAR_LIMITS } from '../core/assets';
+import { dateStamp } from '../core/backup';
 import type { AppState } from '../core/store';
 import { store } from '../core/store';
 import { Avatar } from './Avatar';
@@ -39,7 +40,7 @@ const SECTIONS: { key: SettingsSection; label: string; icon: string; desc: strin
     key: 'backup',
     label: '数据备份',
     icon: 'download',
-    desc: '导出 / 导入完整操作日志，查看最近同步记录',
+    desc: '一键备份、导出任务表格、从备份恢复',
   },
   {
     key: 'lan',
@@ -49,11 +50,30 @@ const SECTIONS: { key: SettingsSection; label: string; icon: string; desc: strin
   },
 ];
 
+/** 触发浏览器下载；延迟释放 URL，避免部分浏览器还没读完就被撤销 */
+function download(name: string, content: string, mime: string) {
+  const url = URL.createObjectURL(new Blob([content], { type: mime }));
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+}
+
 export function SettingsPanel({ state, tab, section, onTab, onSection, onClose }: Props) {
   const profile = state.settings.profile;
   const fileRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState(profile.name);
+  const [lastBackup, setLastBackup] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('todo.lastBackupAt');
+    } catch {
+      return null;
+    }
+  });
 
   const limitMb = AVATAR_LIMITS.maxBytes / 1024 / 1024;
 
@@ -298,44 +318,59 @@ export function SettingsPanel({ state, tab, section, onTab, onSection, onClose }
                 <div className="panel">
                   <div className="btn-row">
                     <button
-                      className="btn"
+                      className="btn btn-primary"
                       onClick={async () => {
-                        const json = await store.exportAll();
-                        const blob = new Blob([json], { type: 'application/json' });
-                        const a = document.createElement('a');
-                        a.href = URL.createObjectURL(blob);
-                        a.download = `todo-backup-${new Date().toISOString().slice(0, 10)}.json`;
-                        a.click();
-                        URL.revokeObjectURL(a.href);
-                        toast('已导出完整操作日志', 'success');
+                        const json = await store.exportBackup();
+                        const name = `ToDo-备份-${dateStamp()}.json`;
+                        download(name, json, 'application/json');
+                        const at = new Date().toISOString();
+                        localStorage.setItem('todo.lastBackupAt', at);
+                        setLastBackup(at);
+                        toast('已导出完整备份', 'success');
                       }}
                     >
-                      <Icon name="download" size={15} /> 导出全部数据
+                      <Icon name="download" size={15} /> 一键备份
+                    </button>
+                    <button
+                      className="btn"
+                      onClick={async () => {
+                        const csv = await store.exportCsv();
+                        download(`ToDo-任务-${dateStamp()}.csv`, csv, 'text/csv;charset=utf-8');
+                        toast('已导出任务表格，可用 Excel 打开', 'success');
+                      }}
+                    >
+                      <Icon name="list" size={15} /> 导出表格
                     </button>
                     <label className="btn">
-                      <Icon name="upload" size={15} /> 导入备份
+                      <Icon name="upload" size={15} /> 从备份恢复
                       <input
                         type="file"
-                        accept="application/json"
+                        accept=".json,application/json"
                         style={{ display: 'none' }}
                         onChange={async (e) => {
                           const f = e.target.files?.[0];
+                          e.target.value = '';
                           if (!f) return;
                           const text = await f.text();
                           try {
-                            const r = await store.importAll(text);
-                            toast(`导入完成：合并 ${r.applied} 条操作`, 'success');
+                            const r = await store.importBackup(text);
+                            const extra = r.skipped ? `，跳过 ${r.skipped} 条损坏记录` : '';
+                            toast(`已恢复：合并 ${r.applied} 条修改${extra}`, 'success');
                           } catch (err) {
-                            toast('导入失败：' + (err instanceof Error ? err.message : String(err)), 'error');
+                            toast('恢复失败：' + (err instanceof Error ? err.message : String(err)), 'error');
                           }
                         }}
                       />
                     </label>
                   </div>
+
                   <p className="panel-desc">
-                    导出的是一份完整的操作日志（JSON），而不是任务快照。它包含每一次修改的原始记录，
-                    可以在任意设备重新导入并重建出完全一致的数据。
+                    备份是一个自描述的 JSON 文件（含导出时间、版本与全部操作历史），换电脑后导入即可重建；
+                    导入会自动识别旧版备份，不需要选择格式。表格只导出当前任务，不含历史。
                   </p>
+                  <div className="status-line">
+                    上次备份：{lastBackup ? formatTime(new Date(lastBackup).getTime()) : '还没有导出过'}
+                  </div>
 
                   <div className="log-block">
                     <div className="log-head">最近同步记录</div>

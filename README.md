@@ -3,15 +3,17 @@
 一个人用的待办清单：数据先落在本机，坚果云做备份与多设备合并，同一 Wi-Fi 下可以用 IP 直连同步。
 所有修改都写成不可变的操作日志，**没有覆盖，也没有物理删除**。
 
-- 目标平台：Windows 11（Electron 桌面版）、Android（Capacitor 打包）
+- 目标平台：Windows 11（单文件桌面版）、Android（Capacitor 打包）
 - 技术栈：React 18 + TypeScript + Vite + IndexedDB，零 UI 框架依赖
-- 当前状态：v0.1 可运行（Windows 免安装版），26 项自动化测试全部通过
+- 当前状态：v0.2 单文件版 **83.5 MB**（一个 exe，用系统 Edge 内核），31 项自动化测试全部通过
+- 数据库：IndexedDB（内置）+ 追加文件，**不需要安装任何数据库程序**
 
 ![主界面](docs/images/desktop.png)
 
 > **文档**：[开发文档](docs/开发文档.md)（架构、数据模型、同步协议、交互规范） ·
 > [开发记录](docs/开发记录.md)（每个问题的原因、改法与验证） ·
-> [使用说明](docs/使用说明.txt)（Windows 版运行方式与数据位置）
+> [体积与运行时优化](docs/体积与运行时优化.md)（269 MB → 83.5 MB 的来龙去脉与语言选型） ·
+> [使用说明](docs/使用说明-单文件版.txt)
 
 
 ---
@@ -24,9 +26,12 @@ npm install
 # 1) 浏览器里跑（开发/体验，数据存在浏览器 IndexedDB）
 npm run dev            # http://127.0.0.1:5173
 
-# 2) Windows 桌面版（可开启局域网主机）
-npm i -D electron
-npm run electron       # 先 npm run build，或设置 VITE_DEV_SERVER_URL 指向 dev server
+# 2) Windows 单文件版（推荐；用系统 Edge 内核，不需要装 Electron）
+npm run build
+npm run pack:host      # → release/v0.2/ToDo-v0.2-win-x64/ToDo.exe（83.5 MB）
+
+# 2b) 开发时直接开宿主窗口（读 dist，热更新请用上面的 npm run dev）
+npm run host
 
 # 3) Android（需要本机已装 Android Studio / JDK 17）
 npm run build
@@ -36,9 +41,10 @@ npx cap sync android
 npx cap open android
 ```
 
-打包 Windows 安装包：`npm i -D electron-builder && npm run electron:dist`。
+打包单文件版：`npm run pack:host`（需要 Node 22+；不需要 Electron）。
+旧的 Electron 免安装版仍可用 `npm run pack:win` 生成，体积 269 MB，只建议调试时用。
 
-国内网络装 Electron 慢的话：
+国内网络装 Electron（仅调试路径需要）慢的话：
 
 ```bash
 ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/ npm i -D electron
@@ -69,7 +75,7 @@ npm run lan       # 模拟电脑端局域网服务：端口 51789，配对码 12
 | 账户 | 左上角头像 → 账户：更换头像图片、改昵称、查看原图文件名与用过的头像；**关掉菜单后再点一次头像，直接弹出选图** |
 | 设置 | 左上角头像 → 设置：数据同步、数据备份、局域网三个分组；侧栏底部只保留同步状态展示 |
 | 头像 | 从本地选图，按 Microsoft 规范校验（≤4 MB、JPG/PNG/GIF、短边 ≥200px），自动裁 1:1 并缩到 648px；历史头像可切回 |
-| 数据 | 完整导出 JSON（操作日志）、导入合并、回收站 |
+| 数据 | 一键备份（JSON，含全部历史与元信息）、导出任务表格（CSV，Excel 直接打开）、从备份恢复（自动识别旧版格式）、回收站 |
 
 ### 编辑与确认
 
@@ -274,12 +280,13 @@ todo-mvp/
 │   │   └── syncEngine.ts 坚果云与局域网的同步编排
 │   ├── ui/              界面组件
 │   └── styles.css
-├── electron/            桌面壳：主进程（含局域网服务）、preload
+├── electron/            桌面壳（调试路径）：主进程（含局域网服务）、preload
+├── host/                单文件版宿主（静态服务、WebDAV 转发、局域网、开窗）
 ├── server/
 │   ├── lanServer.cjs    局域网服务（Electron 与 npm run lan 共用）
 │   └── mockWebdav.cjs   本地 WebDAV 模拟服务
-├── tests/               26 项测试（含数据库升级、并发判定、拖拽排序）
-├── docs/                开发文档、开发记录、使用说明、截图
+├── tests/               31 项测试（含数据库升级、并发判定、拖拽排序、备份格式）
+├── docs/                开发文档、开发记录、体积优化、使用说明、截图
 └── capacitor.config.js  Android 打包配置
 ```
 
@@ -299,6 +306,7 @@ npm test
 | `tests/store.test.ts` | 本地持久化、重启后按日志重建、双设备收敛、导出导入幂等、no-op 去重、重命名 |
 | `tests/sync.test.ts` | multistatus 解析、WebDAV 建目录上传读取、401 识别、跨设备收敛、局域网鉴权与游标 |
 | `tests/db.test.ts` | v1 → v2 升级补建 assets 表 |
+| `tests/backup.test.ts` | 备份元信息、三种格式自动识别、坏记录跳过、CSV 转义与防公式注入 |
 
 `npm run build` 会先跑 `tsc --noEmit`，类型错误会阻断构建。
 
@@ -317,6 +325,9 @@ npm test
 7. **头像不同步**：头像存本机 assets 表，换设备需要重新选一次图。
 8. **操作日志会一直增长**：个人使用（一年几千条）无压力；后续可加「压缩快照 + 保留原日志」的归档策略。
 9. **不能使用 `window.prompt` / `window.confirm`**：Electron 渲染进程不实现这两个 API，沙箱 iframe 也会拦截，调用后既不弹窗也不返回值。所有输入统一走 `src/ui/Prompt.tsx` 的应用内对话框（`askText()` 返回 Promise），不要再改回原生弹窗。
+10. **单文件版窗口用系统 Edge**：Win10/11 自带；被精简或组策略禁用时退回默认浏览器（功能可用，但不像独立应用）。
+11. **数据目录随宿主不同**：单文件版 `%APPDATA%\ToDo`，Electron 版 `%APPDATA%\todo-mvp`；换版本用备份文件迁移，别直接拷目录。
+12. **83.5 MB 的下限是 Node 运行时**：要继续降到 10 MB 以内，需要把 `host/main.cjs`（约 380 行）换成 Tauri / C# 宿主，前端不用动，详见 [体积与运行时优化](docs/体积与运行时优化.md)。
 
 ---
 
@@ -326,23 +337,31 @@ npm test
 2. 冲突面板的批量处理（现在是一条一条点）；
 3. 日志压缩：超过 N 条时生成快照，但保留原始日志文件归档，仍不删除;
 4. 全局快捷键（唤起窗口、Ctrl+K 搜索）；
-5. Android 真机打包与桌面安装包签名。
+5. Android 真机打包与桌面安装包签名；
+6. 自动备份（现在是一键备份，没有定时）。
 
 
 ## 打包 Windows 版
 
+### 单文件版（推荐，83.5 MB）
+
 ```bash
 npm run build      # 先出 dist/
-npm run pack:win   # 组装免安装版到 release/v0.1
+npm run pack:host  # → release/v0.2/ToDo-v0.2-win-x64/ToDo.exe
 ```
 
-产物：
+一个 exe 带走，不需要旁边的 dll / locales / dist；窗口用系统 Edge 的应用模式，
+WebDAV 与局域网服务由内置的 Node 宿主提供。
 
-- `release/v0.1/ToDo-v0.1-win-x64/ToDo.exe` —— 免安装，整个文件夹一起拷
-- `release/v0.1/ToDo-v0.1-win-x64.zip` —— 同上的压缩包
-- `release/v0.1/使用说明.txt` —— 运行方式与数据位置
+实现：`host/main.cjs`（宿主）+ `scripts/build-host.cjs`（esbuild → Node SEA → postject 注入 → rcedit）。
 
-说明：`npm run electron:dist`（electron-builder + NSIS 安装包）依赖从 GitHub
-下载 winCodeSign / NSIS，网络不稳时容易失败；`pack:win` 直接复制本机已有的
-Electron 运行时，再用 rcedit 写入图标与版本号，不联网也能出包。
+### Electron 免安装版（兼容，269 MB）
+
+```bash
+npm run pack:win   # → release/v0.1/ToDo-v0.1-win-x64 + zip
+```
+
+保留它是为了方便调试与对照；体积几乎全是 Chromium，不建议分发。
+`npm run electron:dist`（electron-builder + NSIS）依赖从 GitHub 下载 winCodeSign / NSIS，
+网络不稳时容易失败。
 

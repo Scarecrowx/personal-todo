@@ -10,3 +10,5 @@ release/
 build/icon.png
 save-*.png
 final-*.png
+/build/host.bundle.cjs
+/build/sea-*

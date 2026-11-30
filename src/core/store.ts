@@ -8,6 +8,7 @@
  */
 
 import { ImageAsset, processAvatar } from './assets';
+import { buildBackup, parseBackup, tasksToCsv } from './backup';
 import { Db, STORE } from './db';
 import { HybridClock, cmpHlc, newDeviceId, newId } from './ids';
 import { applyOp } from './merge';
@@ -717,25 +718,44 @@ export class TodoStore {
   }
 
   // ---------- 导入导出 ----------
-  async exportAll(): Promise<string> {
+  /**
+   * 完整备份：操作日志 + 元信息。
+   * 与任务快照不同，它包含每一次修改的原始记录，导入后能重建出完全一致的数据。
+   */
+  async exportBackup(): Promise<string> {
     const ops = await this.allOps();
-    return JSON.stringify(
-      {
-        format: 'todo-mvp/oplog',
-        version: 1,
-        exportedAt: new Date().toISOString(),
-        deviceId: this.state.deviceId,
-        ops,
-      },
-      null,
-      2,
-    );
+    const file = buildBackup({
+      tasks: this.state.tasks,
+      lists: this.state.lists,
+      groups: this.state.groups,
+      ops,
+      deviceId: this.state.deviceId,
+      appVersion: typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.0.0-dev',
+    });
+    return JSON.stringify(file, null, 2);
+  }
+
+  /** 任务表格：给人看 / 给 Excel 看，不含历史 */
+  async exportCsv(): Promise<string> {
+    // BOM 让 Excel 正确识别 UTF-8 中文
+    return '\uFEFF' + tasksToCsv(this.state.tasks, this.state.lists);
+  }
+
+  /** 导入备份：自动识别 v0.1 导出、v2 备份与裸数组 */
+  async importBackup(text: string): Promise<{ applied: number; conflicts: number; skipped: number }> {
+    const parsed = parseBackup(text);
+    const result = await this.applyRemote(parsed.ops, 'import');
+    return { ...result, skipped: parsed.skipped };
+  }
+
+  /** 兼容旧调用 */
+  async exportAll(): Promise<string> {
+    return this.exportBackup();
   }
 
   async importAll(json: string): Promise<{ applied: number; conflicts: number }> {
-    const parsed = JSON.parse(json) as { ops?: ChangeOp[] };
-    if (!parsed.ops || !Array.isArray(parsed.ops)) throw new Error('文件格式不正确：缺少 ops 数组');
-    return this.applyRemote(parsed.ops, 'import');
+    const { applied, conflicts } = await this.importBackup(json);
+    return { applied, conflicts };
   }
 }
 

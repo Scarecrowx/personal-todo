@@ -1,7 +1,7 @@
 {
   "name": "todo-mvp",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ToDo - 本地优先的个人待办应用，支持坚果云 WebDAV 备份与局域网同步",
   "type": "module",
   "scripts": {
@@ -17,7 +17,9 @@
     "android:add": "npx cap add android",
     "android:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android",
-    "pack:win": "npm run build && scripts\\pack-win.cmd"
+    "pack:win": "npm run build && scripts\\pack-win.cmd",
+    "host": "node host/main.cjs",
+    "pack:host": "npm run build && node scripts/build-host.cjs"
   },
   "dependencies": {
     "react": "^18.3.1",
@@ -32,6 +34,7 @@
     "electron-builder": "^26.18.0",
     "fake-indexeddb": "^6.2.8",
     "playwright-core": "^1.65.1",
+    "postject": "^1.0.0-alpha.6",
     "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^5.4.11"

@@ -5,7 +5,7 @@
 
 - 目标平台：Windows 11（单文件桌面版）、Android（Capacitor 打包）
 - 技术栈：React 18 + TypeScript + Vite + IndexedDB，零 UI 框架依赖
-- 当前状态：v0.2 单文件版 **83.5 MB**（一个 exe，用系统 Edge 内核），31 项自动化测试全部通过
+- 当前状态：v0.2.1 单文件版 **83.5 MB**（一个 exe，用系统 Edge 内核），31 项自动化测试全部通过
 - 数据库：IndexedDB（内置）+ 追加文件，**不需要安装任何数据库程序**
 
 ![主界面](docs/images/desktop.png)
@@ -28,7 +28,7 @@ npm run dev            # http://127.0.0.1:5173
 
 # 2) Windows 单文件版（推荐；用系统 Edge 内核，不需要装 Electron）
 npm run build
-npm run pack:host      # → release/v0.2/ToDo-v0.2-win-x64/ToDo.exe（83.5 MB）
+npm run pack:host      # → release/v0.2.1/ToDo-v0.2.1-win-x64/ToDo.exe（83.5 MB）
 
 # 2b) 开发时直接开宿主窗口（读 dist，热更新请用上面的 npm run dev）
 npm run host
@@ -347,13 +347,17 @@ npm test
 
 ```bash
 npm run build      # 先出 dist/
-npm run pack:host  # → release/v0.2/ToDo-v0.2-win-x64/ToDo.exe
+npm run pack:host  # → release/v0.2.1/ToDo-v0.2.1-win-x64/ToDo.exe
 ```
 
 一个 exe 带走，不需要旁边的 dll / locales / dist；窗口用系统 Edge 的应用模式，
 WebDAV 与局域网服务由内置的 Node 宿主提供。
 
-实现：`host/main.cjs`（宿主）+ `scripts/build-host.cjs`（esbuild → Node SEA → postject 注入 → rcedit）。
+实现：`host/main.cjs`（宿主）+ `scripts/build-host.cjs`（esbuild → Node SEA → postject 注入 → rcedit → **PE 子系统改 GUI**）。
+
+最后一步是把 PE 头 `Subsystem` 从 3（控制台）改成 2（Windows GUI）。`node.exe` 自带控制台子系统标志，
+不改的话双击后会一直挂着一个 CMD 窗口（宿主常驻，窗口就一直在）。改完 `stdout` 无效，宿主会把
+`console.*` 全部写进 `%APPDATA%\ToDo\host.log`，启动失败则弹一个说明页而不是静默退出。
 
 ### Electron 免安装版（兼容，269 MB）
 

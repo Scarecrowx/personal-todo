@@ -12,3 +12,4 @@ save-*.png
 final-*.png
 /build/host.bundle.cjs
 /build/sea-*
+build/commit-msg.txt

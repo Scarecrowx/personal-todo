@@ -16,9 +16,32 @@ const esbuild = require('esbuild');
 const ROOT = path.resolve(__dirname, '..');
 const DIST = path.join(ROOT, 'dist');
 const BUILD = path.join(ROOT, 'build');
-const OUT_DIR = path.join(ROOT, 'release', 'v0.2', 'ToDo-v0.2-win-x64');
+const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+const OUT_DIR = path.join(ROOT, 'release', `v${pkg.version}`, `ToDo-v${pkg.version}-win-x64`);
 const TARGET = path.join(OUT_DIR, 'ToDo.exe');
 const SENTINEL = 'NODE_SEA_FUSE_fce680ab2cc467b6e072b8b5df1996b2';
+
+/**
+ * 把 PE 头的 Subsystem 从 3（CONSOLE）改成 2（WINDOWS）。
+ *
+ * node.exe 自带的是「控制台子系统」标志，双击运行时 Windows 会为进程开一个 CMD 窗口，
+ * 而且只要进程活着窗口就一直在——这正是之前双击后身后多出一个黑窗的原因。
+ * 改用 GUI 子系统后不再创建控制台，代价是 stdout/stderr 句柄无效（宿主里已把 console 改写到日志）。
+ * 用户态可执行文件不校验 PE 校验和，改这一个字段即可。
+ */
+function patchSubsystem(file) {
+  const buf = fs.readFileSync(file);
+  if (buf.readUInt16LE(0) !== 0x5a4d) throw new Error('不是 MZ 文件');
+  const lfanew = buf.readUInt32LE(0x3c);
+  if (buf.readUInt32LE(lfanew) !== 0x00004550) throw new Error('PE 头签名无效');
+  const magic = buf.readUInt16LE(lfanew + 24);
+  const offset = lfanew + 24 + (magic === 0x20b ? 0x44 : 0x40); // PE32+ 与 PE32 的 Subsystem 偏移不同
+  const before = buf.readUInt16LE(offset);
+  if (before === 2) return { before, after: 2 };
+  buf.writeUInt16LE(2, offset);
+  fs.writeFileSync(file, buf);
+  return { before, after: 2 };
+}
 
 function walk(dir, base = dir, out = []) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -43,8 +66,6 @@ async function main() {
   }
   fs.mkdirSync(BUILD, { recursive: true });
   fs.mkdirSync(OUT_DIR, { recursive: true });
-
-  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
 
   // 1) 宿主代码打成单文件
   const bundle = path.join(BUILD, 'host.bundle.cjs');
@@ -103,6 +124,10 @@ async function main() {
   console.log('[4/4] 注入 SEA blob…');
   const postject = path.join(ROOT, 'node_modules', 'postject', 'dist', 'cli.js');
   run(process.execPath, [postject, TARGET, 'NODE_SEA_BLOB', path.join(BUILD, 'sea-prep.blob'), '--sentinel-fuse', SENTINEL]);
+
+  // 5) 改成 GUI 子系统，双击不再弹 CMD 窗口（必须在 postject 之后改，它会重写 PE 头）
+  const sub = patchSubsystem(TARGET);
+  console.log(`[+] PE 子系统 ${sub.before} → ${sub.after}（2 = 无控制台窗口）`);
 
   fs.copyFileSync(path.join(ROOT, 'docs', '使用说明-单文件版.txt'), path.join(OUT_DIR, '使用说明.txt'));
 

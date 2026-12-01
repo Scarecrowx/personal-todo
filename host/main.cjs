@@ -46,6 +46,22 @@ function log(...args) {
   }
 }
 
+// 打包后是 GUI 子系统（没有控制台），stdout 句柄无效。
+// 任何模块往 stdout 写（局域网服务就有一句 console.log）都可能抛 EBADF 把进程带崩，
+// 所以把所有 console 调用改写到日志文件。
+for (const level of ['log', 'info', 'warn', 'error', 'debug', 'trace']) {
+  console[level] = (...args) =>
+    log(`[${level}]`, ...args.map((a) => (typeof a === 'string' ? a : safeString(a))));
+}
+
+function safeString(v) {
+  try {
+    return typeof v === 'object' && v !== null ? JSON.stringify(v) : String(v);
+  } catch {
+    return '[unserializable]';
+  }
+}
+
 // ---------------------------------------------------------------- 静态资源
 
 const MIME = {
@@ -281,6 +297,31 @@ async function handleBridge(req, res, pathname) {
 
 // ---------------------------------------------------------------- 窗口
 
+/** 启动失败时给用户一个可见提示（GUI 子系统没有控制台，错误不能只写日志） */
+function notify(title, detail) {
+  try {
+    const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]));
+    const file = path.join(DATA_DIR, 'startup-error.html');
+    fs.writeFileSync(
+      file,
+      `<!doctype html><meta charset="utf-8"><title>ToDo</title>
+<body style="font:15px/1.8 'Segoe UI',system-ui;margin:40px 44px;color:#1f2328">
+<h2 style="font-size:17px;margin:0 0 12px">${esc(title)}</h2>
+<p style="margin:0 0 18px">${esc(detail)}</p>
+<p style="color:#57606a;font-size:13px;margin:0">日志：${esc(LOG_FILE)}</p></body>`,
+      'utf8',
+    );
+    const edge = findEdge();
+    const target = edge ? `file:///${file.replace(/\\/g, '/')}` : file;
+    const args = edge ? [`--app=${target}`, '--window-size=600,360'] : [target];
+    const p = spawn(edge || 'explorer.exe', args, { stdio: 'ignore', detached: true, windowsHide: true });
+    p.on('error', () => {});
+    p.unref();
+  } catch {
+    /* 提示失败不影响退出 */
+  }
+}
+
 function findEdge() {
   const candidates = [
     path.join(process.env['ProgramFiles(x86)'] || 'C:\\Program Files (x86)', 'Microsoft', 'Edge', 'Application', 'msedge.exe'),
@@ -358,6 +399,7 @@ async function main() {
   }
   if (!server) {
     log('端口都被占用，退出');
+    notify('ToDo 没能启动', '本地端口 51820–51823 都被其他程序占用了。请关闭占用端口的程序后重试，或重启电脑。');
     process.exit(1);
   }
 
@@ -367,8 +409,11 @@ async function main() {
   const child = openWindow(url);
   if (!child) {
     log('未找到 Edge，改用系统默认浏览器');
+    // 用 explorer 打开链接：不经过 cmd，不会再闪一个控制台窗口
     try {
-      spawn('cmd', ['/c', 'start', '', url], { stdio: 'ignore', detached: true, windowsHide: true });
+      const p = spawn('explorer.exe', [url], { stdio: 'ignore', detached: true, windowsHide: true });
+      p.on('error', (e) => log('打开浏览器失败', e.message));
+      p.unref();
     } catch (e) {
       log('打开浏览器失败', e.message);
     }
@@ -463,6 +508,7 @@ function onRequest(req, res) {
 
 main().catch((err) => {
   log('宿主异常', err && err.stack ? err.stack : String(err));
+  notify('ToDo 启动时出错', (err && err.message ? err.message : String(err)) + '。请把上面的日志文件发给开发者。');
   process.exit(1);
 });
 
